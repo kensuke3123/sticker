@@ -1,0 +1,166 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>칭찬스티커 판</title>
+<link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic:wght@400&display=swap" rel="stylesheet">
+<style>
+@font-face{font-family:NGL;src:local("NanumGothic Light"),local("NanumGothicLight"),url(NanumGothicLight.ttf)}
+*{box-sizing:border-box}
+body{margin:0;background:#dfe9e6;color:#243b39;font-family:NGL,"Nanum Gothic",sans-serif}
+main{max-width:640px;margin:auto;padding:14px}
+h1,h2,button,b{font-family:"Nanum Gothic",sans-serif;font-weight:400}
+input,select,button{font:inherit;padding:8px 10px;border:1px solid #8aa8a3;border-radius:8px;background:#fff;color:inherit;max-width:100%}
+button{background:#2f6f68;color:#fff;cursor:pointer}
+section,details{background:#fff;border-radius:12px;padding:12px;margin:10px 0}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}
+[hidden]{display:none!important}
+#stage{perspective:900px;padding:10px 0}
+#paper{position:relative;aspect-ratio:3/4;background:#fffdf6 center/cover;box-shadow:0 14px 28px #0004;touch-action:none;transition:transform .5s;overflow:hidden;user-select:none}
+.st{position:absolute;width:18%;aspect-ratio:1;transform:translate(-50%,-50%);filter:drop-shadow(0 2px 2px #0006)}
+.st div{width:100%;height:100%;background-size:cover;position:relative}
+.circle{border-radius:50%;clip-path:circle(50%)}
+.g:after{content:"";position:absolute;inset:0;mix-blend-mode:screen;opacity:.75;background:radial-gradient(#fff 8%,transparent 12%) 0 0/13px 13px,linear-gradient(115deg,#f0f8,#0ff8,#ff08,#f0f8);background-size:13px 13px,300% 300%;background-position:var(--p,0%) var(--p,0%)}
+#cut{width:100%;max-width:300px;touch-action:none;display:block;margin:auto}
+</style></head><body><main>
+<h1>칭찬스티커 판</h1>
+<p id="msg" role="status"></p>
+<section id="auth">
+ <div class="row"><input id="uid" placeholder="아이디"><button onclick="checkId()">중복 확인</button><input id="upw" type="password" placeholder="비밀번호 (6자 이상)"></div>
+ <div class="row"><button onclick="sign('login')">로그인</button><button onclick="sign('signup')">가입하기</button></div>
+</section>
+<div id="app" hidden>
+ <section><b>이번 달 목표</b><div id="goals"></div>
+  <div class="row"><input id="goal" placeholder="새 목표"><button onclick="addGoal()">추가</button></div><div id="status"></div></section>
+ <div class="row"><button onclick="move(-1)" aria-label="이전 판">◀</button><b id="title" style="flex:1;text-align:center"></b><button onclick="move(1)" aria-label="다음 판">▶</button></div>
+ <div id="stage"><div id="paper"></div></div>
+ <details><summary>스티커 만들기</summary>
+  <input type="file" id="photo" accept="image/*">
+  <canvas id="cut" width="300" height="300"></canvas>
+  <div class="row">확대 <input type="range" id="zoom" min="1" max="4" step="0.05" value="1">
+   <select id="shape"><option value="circle">동그라미</option><option value="saw">뾰족 톱니</option></select>
+   <label><input type="checkbox" id="glit"> 반짝이</label></div>
+  <div class="row">받는 사람 <select id="to"></select><input id="cmt" placeholder="코멘트 (생략 가능)" maxlength="60"></div>
+  <button onclick="arm()">판에 붙일 자리 고르기</button></details>
+ <details><summary>새 스티커 판</summary>
+  <div class="row"><input id="bname" placeholder="판 이름"><select id="owner"></select></div>
+  <div class="row">배경 <input type="file" id="bg" accept="image/*"><button onclick="newBoard()">판 만들기</button></div></details>
+ <details><summary>그룹</summary>
+  <div class="row"><input id="gname" placeholder="그룹 이름"><input id="gpin" inputmode="numeric" maxlength="4" placeholder="숫자 4자리"><button onclick="newGroup()">만들기</button></div>
+  <div class="row"><input id="word" placeholder="그룹 검색"><button onclick="search()">찾기</button></div><div id="found"></div><div id="mine"></div></details>
+ <button onclick="logout()">로그아웃</button>
+</div></main>
+<script>
+const API = "여기에_Apps_Script_웹앱_URL";
+const $ = id => document.getElementById(id);
+let me = JSON.parse(localStorage.getItem('me') || 'null'), home, idx = 0, cur, pending, img, off = {x:0,y:0};
+const say = t => $('msg').textContent = t;
+function el(tag, text, fn){ const e = document.createElement(tag); e.textContent = text || ''; if(fn) e.onclick = fn; return e; }
+async function api(a, data){
+  say('불러오는 중…');
+  try{
+    const r = await (await fetch(API, {method:'POST', body:JSON.stringify({...me, ...data, a})})).json();
+    if(!r.ok) throw Error(r.error);
+    say(''); return r.data;
+  }catch(e){ say(e.message); throw e; }
+}
+async function sign(a){ me = null; me = await api(a, {id:$('uid').value.trim(), pw:$('upw').value}); localStorage.setItem('me', JSON.stringify(me)); load(); }
+async function checkId(){ const id = $('uid').value.trim(); if(!id) return say('아이디를 입력해주세요.'); say(await api('check', {id}) ? '사용할 수 있는 아이디예요.' : '이미 있는 아이디예요.'); }
+function logout(){ localStorage.removeItem('me'); location.reload(); }
+async function load(last){
+  home = await api('home');
+  $('auth').hidden = true; $('app').hidden = false;
+  drawGoals(); 
+  $('owner').replaceChildren(new Option('내 판', me.id), ...home.groups.map(g => new Option(g.name, g.id)));
+  $('mine').replaceChildren(...home.groups.map(g => {
+    const d = el('div', g.name + ' (' + g.members.join(', ') + ') ');
+    if(g.host === me.id) d.append(el('button', g.hidden ? '공개하기' : '비공개하기', async () => { await api('hide', {group:g.id}); load(); }));
+    return d; }));
+  idx = last ? home.boards.length - 1 : Math.min(idx, Math.max(0, home.boards.length - 1));
+  show();
+}
+function drawGoals(){
+  const l = home.goals;
+  $('goals').replaceChildren(...l.map((g, i) => {
+    const d = el('div'), c = el('input'); d.className = 'row'; c.type = 'checkbox'; c.checked = g.done;
+    c.onchange = () => { g.done = c.checked; saveGoals(); };
+    d.append(c, g.text, el('button', '삭제', () => { l.splice(i,1); saveGoals(); })); return d; }));
+  $('status').textContent = l.length && l.every(g => g.done) ? '모두 달성! 스티커를 붙일 수 있어요.' : '모두 달성하면 스티커를 받을 수 있어요.';
+}
+async function saveGoals(){ home.goals = await api('goals', {list:home.goals}); drawGoals(); }
+function addGoal(){ const t = $('goal').value.trim(); if(!t) return; home.goals.push({text:t, done:false}); $('goal').value = ''; saveGoals(); }
+function move(d){ const n = home.boards.length; if(!n) return; idx = Math.max(0, Math.min(n-1, idx+d)); show(); }
+async function show(){
+  const b = home.boards[idx], p = $('paper');
+  pending = null; p.replaceChildren(); p.style.backgroundImage = '';
+  if(!b){ $('title').textContent = '아래에서 첫 판을 만들어 주세요'; cur = null; return; }
+  const r = await api('board', {board:b.id});
+  if(home.boards[idx] !== b) return;
+  cur = r.board; $('title').textContent = cur.name;
+  if(cur.bg) p.style.backgroundImage = `url(${cur.bg})`;
+  const g = home.groups.find(x => x.id === cur.owner);
+  $('to').replaceChildren(...(g ? g.members : [me.id]).map(m => new Option(m, m)));
+  r.stickers.forEach(s => {
+    const w = el('div'), f = el('div'); w.className = 'st'; w.style.left = s.x + '%'; w.style.top = s.y + '%';
+    f.className = s.shape + (s.glitter ? ' g' : ''); f.style.backgroundImage = `url(${s.img})`;
+    if(s.shape === 'saw') f.style.clipPath = 'polygon(' + points(50).map(([x,y]) => `${50+x}% ${50+y}%`).join() + ')';
+    w.dataset.info = `${s.date} ${s.by} → ${s.to} ${s.comment}`; w.append(f); p.append(w); });
+}
+// 톱니: 바깥점과 안쪽점을 번갈아 찍어 뾰족하게
+function points(r){ return Array.from({length:48}, (_, i) => { const a = i*Math.PI/24, k = i%2 ? r*.89 : r; return [k*Math.cos(a), k*Math.sin(a)]; }); }
+function path(c, shape, r){
+  if(shape === 'circle'){ c.moveTo(150+r,150); c.arc(150,150,r,0,7); }
+  else { points(r).forEach(([x,y], i) => c[i ? 'lineTo' : 'moveTo'](150+x, 150+y)); c.closePath(); }
+}
+function photo(c){ const s = Math.max(300/img.width, 300/img.height) * $('zoom').value; c.drawImage(img, 150-img.width*s/2+off.x, 150-img.height*s/2+off.y, img.width*s, img.height*s); }
+function drawCut(){
+  const c = $('cut').getContext('2d'), sh = $('shape').value;
+  c.clearRect(0,0,300,300); if(!img) return;
+  photo(c);
+  c.beginPath(); c.rect(0,0,300,300); path(c, sh, 130); c.fillStyle = 'rgba(128,128,128,.65)'; c.fill('evenodd');
+  c.beginPath(); path(c, sh, 123); c.setLineDash([6,5]); c.lineWidth = 2; c.strokeStyle = '#777'; c.stroke(); c.setLineDash([]);
+}
+function read(file){ return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(file); }); }
+$('photo').onchange = async e => { if(!e.target.files[0]) return; img = await read(e.target.files[0]); off = {x:0,y:0}; drawCut(); };
+$('zoom').oninput = $('shape').onchange = drawCut;
+let grab;
+$('cut').onpointerdown = e => { grab = {x:e.clientX, y:e.clientY}; $('cut').setPointerCapture(e.pointerId); };
+$('cut').onpointerup = $('cut').onpointercancel = () => grab = null;
+$('cut').onpointermove = e => { if(!grab) return; const k = 300/$('cut').clientWidth; off.x += (e.clientX-grab.x)*k; off.y += (e.clientY-grab.y)*k; grab = {x:e.clientX, y:e.clientY}; drawCut(); };
+// 용량을 시트 셀 한도 안으로 줄이기
+function shrink(cv){ let q = .85, u = cv.toDataURL('image/jpeg', q); while(u.length > 44000 && q > .2) u = cv.toDataURL('image/jpeg', q -= .1); return u; }
+function arm(){
+  if(!img || !cur) return say('사진과 스티커 판이 필요해요.');
+  const big = document.createElement('canvas'); big.width = big.height = 300; photo(big.getContext('2d'));
+  const cv = document.createElement('canvas'); cv.width = cv.height = 240; cv.getContext('2d').drawImage(big, 20,20,260,260, 0,0,240,240);
+  pending = {img:shrink(cv), shape:$('shape').value, glitter:$('glit').checked, to:$('to').value, comment:$('cmt').value};
+  say('판에서 붙일 자리를 눌러주세요.'); $('paper').scrollIntoView({behavior:'smooth'});
+}
+async function newBoard(){
+  const name = $('bname').value.trim(), f = $('bg').files[0]; let bg = '';
+  if(!name) return say('판 이름을 적어주세요.');
+  if(f){ const i = await read(f), cv = document.createElement('canvas'); cv.width = 450; cv.height = 600;
+    const s = Math.max(450/i.width, 600/i.height); cv.getContext('2d').drawImage(i, 225-i.width*s/2, 300-i.height*s/2, i.width*s, i.height*s); bg = shrink(cv); }
+  await api('newBoard', {name, bg, owner:$('owner').value}); load(true);
+}
+async function newGroup(){ await api('newGroup', {name:$('gname').value, pin:$('gpin').value}); load(); }
+async function search(){
+  const r = await api('search', {word:$('word').value.trim()});
+  if(!r.length) return $('found').replaceChildren('검색된 그룹이 없어요.');
+  $('found').replaceChildren(...r.map(g => { const d = el('div'), pin = el('input'); d.className = 'row'; pin.maxLength = 4; pin.placeholder = '비밀번호 4자리';
+    d.append(`${g.name} (${g.count}명)`, pin, el('button', '입장', async () => { await api('join', {group:g.id, pin:pin.value}); load(); })); return d; }));
+}
+// 종이 기울이기: 누른 채 움직이면 회전, 떼면 원위치. 짧게 누르면 붙이기/보기
+const P = $('paper'); let start, sending;
+function tilt(x, y){ P.style.transform = `rotateY(${x*50}deg) rotateX(${-y*50}deg)`; P.querySelectorAll('.g').forEach(g => g.style.setProperty('--p', (x+y)*150+'%')); }
+P.onpointerdown = e => { start = {x:e.clientX, y:e.clientY, far:false, hit:e.target.closest('.st'), px:e.offsetX/P.clientWidth*100, py:e.offsetY/P.clientHeight*100}; P.setPointerCapture(e.pointerId); P.style.transition = 'none'; };
+P.onpointermove = e => { if(!start) return; const dx = e.clientX-start.x, dy = e.clientY-start.y; if(Math.hypot(dx,dy) > 8) start.far = true;
+  const clamp = v => Math.max(-.5, Math.min(.5, v)); tilt(clamp(dx/P.clientWidth), clamp(dy/P.clientHeight)); };
+function release(){ start = null; P.style.transition = ''; tilt(0,0); }
+P.onpointercancel = release;
+P.onpointerup = async e => {
+  const s = start; release(); if(!s || s.far) return;
+  if(pending && !sending){
+    const r = P.getBoundingClientRect(); sending = true;
+    try{ await api('stick', {...pending, board:cur.id, x:(e.clientX-r.left)/r.width*100, y:(e.clientY-r.top)/r.height*100}); await show(); } finally { sending = false; }
+  } else if(s.hit) say(s.hit.dataset.info);
+};
+if(me) load();
+</script></body></html>
